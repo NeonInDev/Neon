@@ -1,5 +1,5 @@
 const { SlashCommandBuilder, InteractionContextType, ApplicationIntegrationType } = require("discord.js");
-const { askNeon } = require("../ai");
+const { askNeon, isRespostaFalhaGenerica } = require("../ai");
 const { log } = require("../logger");
 const { isOwner } = require("../perm");
 
@@ -29,6 +29,10 @@ module.exports = {
       : null;
     const reply = await askNeon(interaction.user.id, interaction.user.username, texto, null, false, avisarAtraso);
     log("INFO", "Comando /neon executado", { usuario: interaction.user.username, ctx: interaction.context, msg: texto.slice(0, 60) });
+    if (isRespostaFalhaGenerica(reply)) {
+      await interaction.deleteReply().catch(() => {});
+      return;
+    }
     await interaction.editReply(reply);
   },
 };

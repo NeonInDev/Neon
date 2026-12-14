@@ -1,6 +1,6 @@
 const { ChannelType } = require("discord.js");
 const { db } = require("../db");
-const { askNeon } = require("../ai");
+const { askNeon, isRespostaFalhaGenerica } = require("../ai");
 const { getOrCreateUser } = require("../user");
 const { estaNaBlacklist } = require("../moderation");
 const { MASTER_KEY } = require("../config");
@@ -793,19 +793,20 @@ async function processarLote(chave, lote) {
 
       if (signal.aborted) return;
 
-      const textoResposta = reply || "";
-      const base = String(textoResposta).trim() || "Pronto!";
+      const textoResposta = typeof reply === "string" ? reply.trim() : "";
+      if (isRespostaFalhaGenerica(textoResposta)) {
+        log("WARN", "[AI] Resposta genérica de falha suprimida", { usuario: username });
+        return;
+      }
+
       addContexto(userId, username, textoLimpo, textoResposta);
       auditar(userId, username, textoLimpo, textoResposta.slice(0, 100));
       if (!message.replied) {
-        await enviarResposta(message, base);
+        await enviarResposta(message, textoResposta);
       }
     } catch (err) {
       if (signal.aborted) return;
       log("ERROR", "Erro ao processar lote", { usuario: message.author.username, erro: err.message });
-      if (!message.replied) {
-        await message.reply("❌ Não consegui responder agora. Tenta de novo?").catch(() => {});
-      }
     } finally {
       clearInterval(typingTimer);
       processando.delete(message.id);
@@ -813,16 +814,10 @@ async function processarLote(chave, lote) {
   }).catch(async (err) => {
     if (err?.code === "FILA_TIMEOUT") {
       log("WARN", "[FILA] Pedido excedeu o tempo limite", { canal: message.channelId });
-      if (!message.replied) {
-        await message.reply("⚠️ Demorei demais para concluir. Tenta mandar de novo?").catch(() => {});
-      }
       return;
     }
     if (err?.message === "Fila limpa") return;
     log("ERROR", "[FILA] Falha ao enfileirar resposta", { erro: err?.message });
-    if (!message.replied) {
-      await message.reply("❌ Não consegui responder agora. Tenta de novo?").catch(() => {});
-    }
   });
 }
 

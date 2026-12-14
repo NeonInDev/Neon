@@ -13,6 +13,30 @@ const memoria = require("./memoria");
 const projetosArquivos = require("./projetos_arquivos");
 const { criarPoolProvedores, criarRoteadorProvedores } = require("./llm-providers");
 
+const RESPOSTAS_FALHA_GENERICAS = new Set([
+  "❌ Não consegui processar agora. Tenta de novo?",
+  "❌ Erro interno.",
+  "A ação está demorando mais que o limite. Não vou repeti-la para evitar executar duas vezes; confira se ela terminou e me diga se quer tentar de novo.",
+  "❌ Não consegui responder agora. Tenta de novo?",
+  "⚠️ Demorei demais para concluir. Tenta mandar de novo?",
+  "Não consegui responder agora. Tenta de novo?",
+  "Não consegui processar essa mensagem agora.",
+]);
+const PADROES_FALHA_GENERICA = [
+  /^(?:❌\s*)?não consegui (?:processar|responder)(?: essa mensagem)?(?: agora)?[.!]?/i,
+  /^(?:⚠️\s*)?demorei demais para concluir[.!]?/i,
+  /^a ação está demorando mais que o limite(?:[.!]|\s|$)/i,
+  /^(?:❌\s*)?erro interno[.!]?$/i,
+];
+
+function isRespostaFalhaGenerica(resposta) {
+  if (typeof resposta !== "string") return true;
+  const texto = resposta.trim();
+  return !texto ||
+    RESPOSTAS_FALHA_GENERICAS.has(texto) ||
+    PADROES_FALHA_GENERICA.some((padrao) => padrao.test(texto));
+}
+
 const MAX_INPUT_LEN = 2000;
 const MAX_ITERACOES_FERRAMENTAS = 3;
 const LLM_TIMEOUT_MS = Math.max(5000, parseInt(process.env.LLM_PROVIDER_TIMEOUT_MS, 10) || 15000);
@@ -381,4 +405,4 @@ async function visaoDaImagem(imageUrl) {
   }
 }
 
-module.exports = { askNeon, chamarLLM, classificarIntencao };
+module.exports = { askNeon, chamarLLM, classificarIntencao, isRespostaFalhaGenerica };

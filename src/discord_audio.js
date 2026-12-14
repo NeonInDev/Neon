@@ -257,12 +257,17 @@ async function processarAudioMessage(msg) {
     return true
   }
 
-  const { askNeon } = require("./ai")
+  const { askNeon, isRespostaFalhaGenerica } = require("./ai")
   await atualizarStatus("💭 Entendi. Estou preparando a resposta...")
   const reply = await askNeon(authorId, authorName, texto)
+  if (isRespostaFalhaGenerica(reply)) {
+    if (statusMsg) await statusMsg.delete().catch(() => {})
+    log("WARN", "[AUDIO] Resposta genérica de falha suprimida", { autor: authorName })
+    return true
+  }
   const { add: addContexto } = require("./contexto")
   addContexto(authorId, authorName, texto, reply)
-  await atualizarStatus(reply || "Não consegui responder agora. Tenta de novo?")
+  await atualizarStatus(reply)
   await enviarTTSReply(msg, reply)
   return true
 }
