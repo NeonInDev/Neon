@@ -767,11 +767,6 @@ async function processarLote(chave, lote) {
     .replace(/[\s,!.\-:;]*\s*neon\s*$/i, "")
     .trim() || combinedInput;
 
-  const progresso = await require("../progresso").iniciar(message, "Recebi, já estou vendo isso...");
-  const onProgress = progresso.ok
-    ? (texto, emoji) => progresso.atualizar(texto, emoji)
-    : null;
-
   enfileirar(chave, async (signal) => {
     processando.delete(message.id);
     const typingTimer = setInterval(() => {
@@ -794,41 +789,23 @@ async function processarLote(chave, lote) {
       const guildId = message.guild?.id || null;
       const reply = objetivoAtivo && isOwner(userId)
         ? await objetivo.executarObjetivo(userId, username, textoLimpo, avisarAtraso)
-        : await askNeon(userId, username, textoLimpo, imageUrls, false, avisarAtraso, onProgress, guildId, { signal });
+        : await askNeon(userId, username, textoLimpo, imageUrls, false, avisarAtraso, null, guildId, { signal });
 
       if (signal.aborted) return;
 
       const textoResposta = reply || "";
       const base = String(textoResposta).trim() || "Pronto!";
-      if (progresso.ok) {
-        // A mensagem de progresso (já enviada) vira a resposta final, editada.
-        // Assim a Neon mostra a resposta "na mesma mensagem", sem mandar outra duplicada.
-        const textoEdit = base.slice(0, 2000);
-        await progresso.finalizar(textoEdit || "Pronto!");
-        // Se a resposta exceder 2000 chars, envia o restante como continuação.
-        const excedente = String(textoResposta).slice(2000);
-        if (excedente && !message.replied) {
-          addContexto(userId, username, textoLimpo, textoResposta);
-          auditar(userId, username, textoLimpo, textoResposta?.slice(0, 100));
-          for (const p of enquadrarPlano(excedente)) {
-            await message.channel.send(p);
-          }
-        } else {
-          addContexto(userId, username, textoLimpo, textoResposta);
-          auditar(userId, username, textoLimpo, textoResposta?.slice(0, 100));
-        }
-      } else if (!message.replied) {
-        addContexto(userId, username, textoLimpo, textoResposta);
-        auditar(userId, username, textoLimpo, textoResposta?.slice(0, 100));
+      addContexto(userId, username, textoLimpo, textoResposta);
+      auditar(userId, username, textoLimpo, textoResposta.slice(0, 100));
+      if (!message.replied) {
         await enviarResposta(message, base);
       }
     } catch (err) {
       if (signal.aborted) return;
       log("ERROR", "Erro ao processar lote", { usuario: message.author.username, erro: err.message });
-      try {
-        if (progresso.ok) await progresso.finalizar("Não consegui concluir agora. Pode tentar de novo?", "⚠️");
-        else await message.reply("❌ Não consegui responder agora. Tenta de novo?");
-      } catch {}
+      if (!message.replied) {
+        await message.reply("❌ Não consegui responder agora. Tenta de novo?").catch(() => {});
+      }
     } finally {
       clearInterval(typingTimer);
       processando.delete(message.id);
@@ -836,14 +813,16 @@ async function processarLote(chave, lote) {
   }).catch(async (err) => {
     if (err?.code === "FILA_TIMEOUT") {
       log("WARN", "[FILA] Pedido excedeu o tempo limite", { canal: message.channelId });
-      if (progresso.ok) await progresso.finalizar("Demorei demais para concluir. Tenta mandar de novo?", "⚠️");
-      else await message.reply("⚠️ Demorei demais para concluir. Tenta mandar de novo?").catch(() => {});
+      if (!message.replied) {
+        await message.reply("⚠️ Demorei demais para concluir. Tenta mandar de novo?").catch(() => {});
+      }
       return;
     }
     if (err?.message === "Fila limpa") return;
     log("ERROR", "[FILA] Falha ao enfileirar resposta", { erro: err?.message });
-    if (progresso.ok) await progresso.finalizar("Não consegui responder agora. Tenta de novo?", "⚠️");
-    else await message.reply("❌ Não consegui responder agora. Tenta de novo?").catch(() => {});
+    if (!message.replied) {
+      await message.reply("❌ Não consegui responder agora. Tenta de novo?").catch(() => {});
+    }
   });
 }
 
