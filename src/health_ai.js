@@ -1,18 +1,9 @@
 const axios = require("axios");
 const { log } = require("./logger");
-const {
-  DEEPSEEK_API_KEY, DEEPSEEK_MODEL,
-  GROQ_API_KEY, GROQ_MODEL,
-  OMNIROUTE_API_KEY, OMNIROUTE_BASE_URL, OMNIROUTE_MODEL,
-  OPENROUTER_API_KEY, OPENROUTER_MODEL,
-} = require("./config");
+const config = require("./config");
+const { criarPoolProvedores } = require("./llm-providers");
 
-const DEFINICOES = [
-  { nome: "Groq", url: "https://api.groq.com/openai/v1/chat/completions", key: GROQ_API_KEY, model: GROQ_MODEL, ms: 20000 },
-  { nome: "OmniRoute", url: `${OMNIROUTE_BASE_URL}/chat/completions`, key: OMNIROUTE_API_KEY, model: OMNIROUTE_MODEL, ms: 30000 },
-  { nome: "OpenRouter", url: "https://openrouter.ai/api/v1/chat/completions", key: OPENROUTER_API_KEY, model: OPENROUTER_MODEL, ms: 25000 },
-  { nome: "DeepSeek", url: "https://api.deepseek.com/chat/completions", key: DEEPSEEK_API_KEY, model: DEEPSEEK_MODEL || "deepseek-chat", ms: 30000 },
-].filter((p) => p.key);
+const DEFINICOES = criarPoolProvedores(config);
 
 const estado = {};
 let timer = null;

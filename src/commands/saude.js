@@ -35,7 +35,7 @@ module.exports = {
     });
     const cab = `🩺 **Saúde das APIs de IA**`;
     const rodape = st.provedores.some((p) => p.ok === false)
-      ? "\n⚠️ Algum provedor está fora — a Neon usa a ordem Groq → OmniRoute → OpenRouter."
+      ? "\n⚠️ O modo auto alterna entre os provedores configurados e pula temporariamente os que falham."
       : "";
     await interaction.editReply([cab, ...linhas, rodape].filter(Boolean).join("\n"));
   },

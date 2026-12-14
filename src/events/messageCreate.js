@@ -774,10 +774,18 @@ async function processarLote(chave, lote) {
 
   enfileirar(chave, async (signal) => {
     processando.delete(message.id);
+    const typingTimer = setInterval(() => {
+      message.channel.sendTyping().catch((err) => {
+        log("DEBUG", "[AI] Falha ao renovar indicador de digitacao", { erro: err.message });
+      });
+    }, 8000);
+    typingTimer.unref?.();
     try {
       const username = message.author.username;
 
-      await message.channel.sendTyping();
+      await message.channel.sendTyping().catch((err) => {
+        log("DEBUG", "[AI] Falha ao iniciar indicador de digitacao", { erro: err.message });
+      });
       const avisarAtraso = isOwner(userId)
         ? () => message.author.send("⚠️ O OpenCode está processando há mais de 3 minutos. A Neon continuará aguardando até 5 minutos antes de informar o erro.")
         : null;
@@ -822,6 +830,7 @@ async function processarLote(chave, lote) {
         else await message.reply("❌ Não consegui responder agora. Tenta de novo?");
       } catch {}
     } finally {
+      clearInterval(typingTimer);
       processando.delete(message.id);
     }
   }).catch(async (err) => {

@@ -25,6 +25,8 @@ node deploy-commands.js
 
 `npm start` inicia o bot Discord, a API HTTP/HUD, o servidor OpenCode e a verificação dos provedores de IA. Não inicia gravação automática de chamadas, módulos proativos, lembretes, plugins externos ou skills executáveis.
 
+O modo de provedores `LLM_PROVIDER_MODE=auto` é o padrão: usa apenas APIs com chave configurada, prioriza a última que respondeu e alterna quando uma falha ou esgota a cota. Provedores indisponíveis entram em pausa temporária; o modo `priority` preserva a ordem fixa.
+
 ## Comandos Discord ativos
 
 `/neon`, `/saude`, `/spotify`, `/youtube`, `/letra`, `/ping` e `/sair`.

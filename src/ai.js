@@ -4,18 +4,27 @@ const { log } = require("./logger");
 const opencode = require("../plugins/opencode");
 const toolsMod = require("./tools-core");
 const axios = require("axios");
-const { DEEPSEEK_API_KEY, DEEPSEEK_MODEL, OPENROUTER_API_KEY, OPENROUTER_MODEL, GROQ_API_KEY, GROQ_MODEL, GROQ_CLASSIFIER_MODEL, OMNIROUTE_API_KEY, OMNIROUTE_BASE_URL, OMNIROUTE_MODEL } = require("./config");
+const config = require("./config");
+const { GROQ_API_KEY, GROQ_CLASSIFIER_MODEL, LLM_PROVIDER_MODE } = config;
 const { personaDoModo } = require("./modo");
 const { isOwner, isGuest } = require("./perm"); // @chefe
 const visao = require("./visao");
 const memoria = require("./memoria");
 const projetosArquivos = require("./projetos_arquivos");
+const { criarPoolProvedores, criarRoteadorProvedores } = require("./llm-providers");
 
 const MAX_INPUT_LEN = 2000;
 const MAX_ITERACOES_FERRAMENTAS = 3;
 const LLM_TIMEOUT_MS = Math.max(5000, parseInt(process.env.LLM_PROVIDER_TIMEOUT_MS, 10) || 15000);
 const LLM_TOTAL_TIMEOUT_MS = Math.max(10000, parseInt(process.env.LLM_TOTAL_TIMEOUT_MS, 10) || 45000);
 const CLASSIFIER_TIMEOUT_MS = Math.max(1000, parseInt(process.env.INTENT_TIMEOUT_MS, 10) || 2500);
+const roteadorProvedores = criarRoteadorProvedores();
+const provedores = criarPoolProvedores(config, LLM_TIMEOUT_MS);
+const MODO_PROVEDORES = LLM_PROVIDER_MODE === "priority" ? "priority" : "auto";
+
+if (LLM_PROVIDER_MODE !== "auto" && LLM_PROVIDER_MODE !== "priority") {
+  log("WARN", "[LLM] Modo de provedor inválido; usando auto", { modo: LLM_PROVIDER_MODE });
+}
 
 async function chamarCompletions(url, apiKey, model, messages, timeoutMs, signal) {
   const body = { model, messages, temperature: 0.7, max_tokens: 1000 };
@@ -62,13 +71,19 @@ async function classificarIntencao(texto, signal) {
         signal,
       }
     );
+    roteadorProvedores.respondeu("Groq");
     const palavra = (resp?.data?.choices?.[0]?.message?.content || "").trim().toUpperCase();
     log("DEBUG", "[CLASSIF] intencao", { palavra, msg: String(texto).slice(0, 60) });
     if (palavra.includes("ACTION")) return "acao";
     if (palavra.includes("PASS")) return "pass";
     return null;
   } catch (err) {
-    log("WARN", "[CLASSIF] falhou; seguindo para a resposta principal", { erro: err.message?.slice(0, 100) });
+    const cooldownMs = roteadorProvedores.falhou("Groq", err);
+    log("WARN", "[CLASSIF] falhou; seguindo para a resposta principal", {
+      status: err.response?.status ?? null,
+      cooldown_ms: cooldownMs,
+      erro: err.message?.slice(0, 100),
+    });
     return null;
   }
 }
@@ -88,14 +103,11 @@ async function chamarLLM(sistema, userMsg, permitirOpencode = true, options = {}
     log("WARN", "[LLM] Sistema truncado para caber no limite do provider", { antes: String(sistema).length, depois: sistemaFinal.length });
   }
 
-  const tentativas = [
-    // Groq já é usado para o classificador e costuma responder mais rápido.
-    GROQ_API_KEY && { nome: "Groq", url: "https://api.groq.com/openai/v1/chat/completions", key: GROQ_API_KEY, model: GROQ_MODEL, ms: LLM_TIMEOUT_MS },
-    DEEPSEEK_API_KEY && { nome: "DeepSeek", url: "https://api.deepseek.com/chat/completions", key: DEEPSEEK_API_KEY, model: DEEPSEEK_MODEL, ms: LLM_TIMEOUT_MS },
-    OMNIROUTE_API_KEY && { nome: "OmniRoute", url: OMNIROUTE_BASE_URL + "/chat/completions", key: OMNIROUTE_API_KEY, model: OMNIROUTE_MODEL, ms: LLM_TIMEOUT_MS },
-    OPENROUTER_API_KEY && { nome: "OpenRouter", url: "https://openrouter.ai/api/v1/chat/completions", key: OPENROUTER_API_KEY, model: OPENROUTER_MODEL, ms: LLM_TIMEOUT_MS },
-  ].filter(Boolean);
-  const prazoFinal = Date.now() + LLM_TOTAL_TIMEOUT_MS;
+  const tentativas = roteadorProvedores.ordenar(provedores, MODO_PROVEDORES);
+  const prazoTotal = MODO_PROVEDORES === "auto"
+    ? Math.min(120_000, Math.max(LLM_TOTAL_TIMEOUT_MS, tentativas.length * LLM_TIMEOUT_MS + 5_000))
+    : LLM_TOTAL_TIMEOUT_MS;
+  const prazoFinal = Date.now() + prazoTotal;
 
   for (const t of tentativas) {
     if (signal?.aborted) throw signal.reason || new Error("Processamento cancelado");
@@ -104,13 +116,26 @@ async function chamarLLM(sistema, userMsg, permitirOpencode = true, options = {}
     try {
       const inicioTentativa = Date.now();
       const conteudo = await chamarCompletions(t.url, t.key, t.model, messages, Math.min(t.ms, tempoRestante), signal);
-      log("INFO", `[LLM] ${t.nome} respondeu`, { tempo_ms: Date.now() - inicioTentativa });
-      if (conteudo) return conteudo;
+      if (conteudo) {
+        roteadorProvedores.respondeu(t.nome);
+        log("INFO", `[LLM] ${t.nome} respondeu`, { tempo_ms: Date.now() - inicioTentativa });
+        return conteudo;
+      }
+      roteadorProvedores.falhou(t.nome, new Error("resposta vazia"));
       log("WARN", `[LLM] ${t.nome} retornou vazio, tentando proximo`);
     } catch (err) {
       if (signal?.aborted) throw signal.reason || err;
-      log("WARN", `[LLM] ${t.nome} falhou`, { erro: err.message?.slice(0, 100) });
+      const cooldownMs = roteadorProvedores.falhou(t.nome, err);
+      log("WARN", `[LLM] ${t.nome} falhou; alternando provedor`, {
+        status: err.response?.status ?? null,
+        cooldown_ms: cooldownMs,
+        erro: err.message?.slice(0, 100),
+      });
     }
+  }
+
+  if (MODO_PROVEDORES === "auto" && provedores.length > 0 && tentativas.length === 0) {
+    log("WARN", "[LLM] Todos os provedores configurados estao temporariamente indisponiveis");
   }
 
   return permitirOpencode
